@@ -176,7 +176,7 @@ def initial_route(state: HybridState) -> str:
 
 @traced("document_retrieval")
 def document_node(state: HybridState) -> dict:
-    print("\nRetriever : recherche ChromaDB...")
+    print("\nRetriever : recherche Qdrant...")
     source = state.get("selected_source")
     session_id = state["session_id"]
     primary = search_documents(

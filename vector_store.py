@@ -1,13 +1,18 @@
 
+import os
+import sys
+import uuid
 from functools import lru_cache
 from pathlib import Path
-from hashlib import sha256
-import sys
 
-import chromadb
+from dotenv import load_dotenv
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, FieldCondition, Filter, MatchValue, PointStruct, VectorParams
 
 from rag_prepare import load_documents, load_document, split_into_chunks
 from embeddings import load_embedding_model
+
+load_dotenv()
 
 
 # ==========================================
@@ -15,48 +20,65 @@ from embeddings import load_embedding_model
 # ==========================================
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "chroma_db"
+LOCAL_DB_PATH = BASE_DIR / "qdrant_db"
 COLLECTION_NAME = "researchflow_documents"
+EMBEDDING_DIM = 384  # paraphrase-multilingual-MiniLM-L12-v2 output size
 TOP_K = 5
 BATCH_SIZE = 100
 CLI_SESSION_ID = "cli-local"
 
+QDRANT_URL = os.getenv("QDRANT_URL")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
+
 
 # ==========================================
-# 2. CHROMADB
+# 2. QDRANT
 # ==========================================
 
 @lru_cache(maxsize=1)
-def get_client():
-    # Cached: chromadb's SQLite backend does not handle well having
-    # multiple independent PersistentClient instances opened against the
-    # same path under concurrent requests. One shared client per process
-    # avoids that contention.
-    return chromadb.PersistentClient(path=str(DB_PATH))
+def get_client() -> QdrantClient:
+    # Cached: one shared client per process avoids reopening the local
+    # embedded database (or reconnecting to the cloud cluster) on every call.
+    if QDRANT_URL:
+        return QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
+    # No QDRANT_URL configured (local dev, tests, CI): fall back to an
+    # embedded on-disk Qdrant instance, no external account required.
+    return QdrantClient(path=str(LOCAL_DB_PATH))
 
 
 @lru_cache(maxsize=1)
-def get_collection():
+def get_collection() -> str:
     client = get_client()
-    return client.get_or_create_collection(
-        name=COLLECTION_NAME,
-        metadata={"hnsw:space": "cosine"},
-        embedding_function=None,
-    )
+    if not client.collection_exists(COLLECTION_NAME):
+        client.create_collection(
+            collection_name=COLLECTION_NAME,
+            vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
+        )
+    return COLLECTION_NAME
 
 
-def scoped_filter(session_id: str, source: str | None = None) -> dict:
-    """ChromaDB `where` filter restricted to one session, and optionally
-    to one document within that session.
+def scoped_filter(session_id: str, source: str | None = None) -> Filter:
+    """Qdrant filter restricted to one session, and optionally to one
+    document within that session.
 
     Every indexed chunk carries a session_id. Without this filter on every
     query/listing/delete, one browser session could retrieve or overwrite
     documents uploaded by a completely different user sharing the same
-    ChromaDB collection.
+    Qdrant collection.
     """
-    if source is None:
-        return {"session_id": session_id}
-    return {"$and": [{"session_id": session_id}, {"source": source}]}
+    must = [FieldCondition(key="session_id", match=MatchValue(value=session_id))]
+    if source is not None:
+        must.append(FieldCondition(key="source", match=MatchValue(value=source)))
+    return Filter(must=must)
+
+
+def point_id(session_id: str, source: str, chunk_number: int) -> str:
+    # Qdrant point ids must be an unsigned int or a UUID - arbitrary
+    # strings are rejected. uuid5 keeps the id deterministic from
+    # (session, file, chunk index), so re-indexing the same file in the
+    # same session always maps to the same points instead of appending
+    # duplicates that only a separate delete step would catch.
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{session_id}:{source}:{chunk_number}"))
 
 
 # ==========================================
@@ -65,12 +87,13 @@ def scoped_filter(session_id: str, source: str | None = None) -> dict:
 
 def prepare_chunks(chunks: list[dict], session_id: str):
     texts = [chunk["content"] for chunk in chunks]
-    metadatas = [
+    payloads = [
         {
             "source": chunk["source"],
             "page": chunk["page"],
             "chunk_number": chunk["chunk_number"],
             "session_id": session_id,
+            "content": chunk["content"],
         }
         for chunk in chunks
     ]
@@ -82,18 +105,16 @@ def prepare_chunks(chunks: list[dict], session_id: str):
         normalize_embeddings=True,
         show_progress_bar=True,
     )
-    return texts, metadatas, vectors
+    return payloads, vectors
 
 
-def add_chunks(collection, ids, texts, metadatas, vectors):
-    for start in range(0, len(texts), BATCH_SIZE):
-        end = start + BATCH_SIZE
-        collection.add(
-            ids=ids[start:end],
-            documents=texts[start:end],
-            metadatas=metadatas[start:end],
-            embeddings=vectors[start:end].tolist(),
-        )
+def add_points(client, collection, ids, payloads, vectors):
+    points = [
+        PointStruct(id=pid, vector=vector.tolist(), payload=payload)
+        for pid, vector, payload in zip(ids, vectors, payloads)
+    ]
+    for start in range(0, len(points), BATCH_SIZE):
+        client.upsert(collection_name=collection, points=points[start:start + BATCH_SIZE])
 
 
 # ==========================================
@@ -111,28 +132,24 @@ def index_file(file_path: Path, session_id: str = CLI_SESSION_ID) -> int:
         )
 
     print(f"\nIndexation de {file_path.name} : {len(chunks)} chunks")
-    texts, metadatas, vectors = prepare_chunks(chunks, session_id)
+    payloads, vectors = prepare_chunks(chunks, session_id)
+    client = get_client()
     collection = get_collection()
 
-    # session_id is part of the hash so two different sessions uploading a
-    # file with the same name never collide on the same chunk ids.
-    file_hash = sha256(f"{session_id}:{file_path.name}".encode("utf-8")).hexdigest()[:16]
-    ids = [f"file_{file_hash}_{i:06d}" for i in range(len(chunks))]
-
-    # Ne remplacer que les chunks du meme document, dans la meme session.
-    existing = collection.get(
-        where=scoped_filter(session_id, source=file_path.name),
-        include=["metadatas"],
+    # Re-indexing the same file can produce fewer chunks than before (e.g.
+    # the file was edited); deleting first avoids leaving stale leftover
+    # points from the previous version around.
+    client.delete(
+        collection_name=collection,
+        points_selector=scoped_filter(session_id, source=file_path.name),
     )
-    if existing["ids"]:
-        collection.delete(ids=existing["ids"])
 
-    add_chunks(collection, ids, texts, metadatas, vectors)
+    ids = [point_id(session_id, file_path.name, i) for i in range(len(chunks))]
+    add_points(client, collection, ids, payloads, vectors)
 
     print("\n=== FICHIER INDEXE ===")
     print("Document :", file_path.name)
     print("Chunks ajoutes :", len(chunks))
-    print("Total ChromaDB :", collection.count())
     return len(chunks)
 
 
@@ -149,24 +166,21 @@ def index_documents():
         return
 
     print(f"Chunks a indexer : {len(chunks)}")
-    texts, metadatas, vectors = prepare_chunks(chunks, CLI_SESSION_ID)
-    ids = [f"chunk_{i:05d}" for i in range(len(chunks))]
+    payloads, vectors = prepare_chunks(chunks, CLI_SESSION_ID)
     client = get_client()
 
-    try:
-        client.delete_collection(name=COLLECTION_NAME)
-    except ValueError:
-        pass
-
-    collection = client.create_collection(
-        name=COLLECTION_NAME,
-        metadata={"hnsw:space": "cosine"},
-        embedding_function=None,
+    if client.collection_exists(COLLECTION_NAME):
+        client.delete_collection(COLLECTION_NAME)
+    client.create_collection(
+        collection_name=COLLECTION_NAME,
+        vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
     )
-    get_collection.cache_clear()  # the cached collection object is now stale
-    add_chunks(collection, ids, texts, metadatas, vectors)
+    get_collection.cache_clear()
+    collection = get_collection()
+
+    ids = [point_id(CLI_SESSION_ID, "bulk-reindex", i) for i in range(len(chunks))]
+    add_points(client, collection, ids, payloads, vectors)
     print("\n=== INDEXATION TERMINEE ===")
-    print("Chunks stockes :", collection.count())
 
 
 # ==========================================
@@ -174,16 +188,25 @@ def index_documents():
 # ==========================================
 
 def get_indexed_sources(session_id: str = CLI_SESSION_ID) -> list[str]:
+    client = get_client()
     collection = get_collection()
-    if collection.count() == 0:
-        return []
 
-    results = collection.get(where=scoped_filter(session_id), include=["metadatas"])
-    sources = {
-        metadata["source"]
-        for metadata in results["metadatas"]
-        if metadata and "source" in metadata
-    }
+    sources = set()
+    next_offset = None
+    while True:
+        points, next_offset = client.scroll(
+            collection_name=collection,
+            scroll_filter=scoped_filter(session_id),
+            with_payload=True,
+            with_vectors=False,
+            limit=256,
+            offset=next_offset,
+        )
+        for point in points:
+            if point.payload and "source" in point.payload:
+                sources.add(point.payload["source"])
+        if next_offset is None:
+            break
     return sorted(sources)
 
 
@@ -206,14 +229,13 @@ def search_documents(
     if top_k < 1:
         raise ValueError("top_k doit etre superieur ou egal a 1.")
 
+    client = get_client()
     collection = get_collection()
-    if collection.count() == 0:
-        print("ChromaDB est vide.")
-        return []
-
     where_filter = scoped_filter(session_id, source=selected_source)
-    scoped = collection.get(where=where_filter, include=[])
-    available_count = len(scoped["ids"])
+
+    available_count = client.count(
+        collection_name=collection, count_filter=where_filter, exact=True
+    ).count
     if available_count == 0:
         if selected_source:
             print(f"Aucun passage indexe pour : {selected_source}")
@@ -228,34 +250,36 @@ def search_documents(
         normalize_embeddings=True,
     )
 
-    candidate_count = min(
-        max(top_k * 3, 10),
-        available_count,
-    )
+    candidate_count = min(max(top_k * 3, 10), available_count)
 
-    results = collection.query(
-        query_embeddings=[question_vector.tolist()],
-        n_results=candidate_count,
-        where=where_filter,
-        include=["documents", "metadatas", "distances"],
+    response = client.query_points(
+        collection_name=collection,
+        query=question_vector.tolist(),
+        query_filter=where_filter,
+        limit=candidate_count,
+        with_payload=True,
     )
 
     matches = []
     page_counts = {}
-    for i in range(len(results["ids"][0])):
-        metadata = results["metadatas"][0][i]
-        page_key = (metadata["source"], metadata["page"])
+    for point in response.points:
+        payload = point.payload
+        page_key = (payload["source"], payload["page"])
 
         if page_counts.get(page_key, 0) >= 2:
             continue
 
         matches.append(
             {
-                "source": metadata["source"],
-                "page": metadata["page"],
-                "chunk_number": metadata["chunk_number"],
-                "content": results["documents"][0][i],
-                "distance": results["distances"][0][i],
+                "source": payload["source"],
+                "page": payload["page"],
+                "chunk_number": payload["chunk_number"],
+                "content": payload["content"],
+                # Qdrant's COSINE score is a similarity (higher = better);
+                # converted to a distance (lower = better) so the rest of
+                # the app (MAX_DOCUMENT_DISTANCE threshold, reranker input)
+                # keeps the same convention it used with ChromaDB.
+                "distance": 1 - point.score,
             }
         )
         page_counts[page_key] = page_counts.get(page_key, 0) + 1

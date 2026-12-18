@@ -19,7 +19,7 @@ def get_session_id(x_session_id: str = Header(..., alias="X-Session-Id")) -> str
     """Identify which browser session a request belongs to.
 
     Every document is stored and searched scoped to this id so that
-    different users sharing the same ChromaDB collection and documents/
+    different users sharing the same Qdrant collection and documents/
     folder never see or overwrite each other's uploads. Validated against
     a strict pattern because it is also used to build a filesystem path
     (DOCUMENTS_DIR / session_id) — an unvalidated header here would be a

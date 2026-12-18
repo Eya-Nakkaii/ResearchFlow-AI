@@ -7,11 +7,12 @@ import vector_store
 @pytest.fixture
 def isolated_db(tmp_path, monkeypatch):
     # get_client/get_collection are process-wide lru_cache singletons (by
-    # design, to avoid concurrent SQLite contention - see vector_store.py).
-    # For a clean test database we must point DB_PATH elsewhere and reset
-    # the cache before and after, or this test would reuse whatever
-    # collection another test/process already opened.
-    monkeypatch.setattr(vector_store, "DB_PATH", tmp_path / "chroma_db")
+    # design - see vector_store.py). For a clean test database we must
+    # point LOCAL_DB_PATH elsewhere and reset the cache before and after,
+    # or this test would reuse whatever embedded Qdrant instance another
+    # test/process already opened.
+    monkeypatch.setattr(vector_store, "LOCAL_DB_PATH", tmp_path / "qdrant_db")
+    monkeypatch.setattr(vector_store, "QDRANT_URL", None)
     vector_store.get_client.cache_clear()
     vector_store.get_collection.cache_clear()
     yield

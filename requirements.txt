@@ -6,7 +6,7 @@ langgraph
 pydantic>=2,<3
 tavily-python
 pypdf
-chromadb==0.5.23
+qdrant-client==1.20.1
 sentence-transformers==3.0.1
 transformers==4.44.2
 numpy==1.26.4

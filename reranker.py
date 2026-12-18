@@ -17,7 +17,7 @@ def rerank(question: str, matches: list[dict], top_k: int) -> list[dict]:
     Vector search ranks by embedding distance, which is a proxy for
     relevance. A cross-encoder scores (question, passage) pairs jointly
     and is more accurate at the cost of extra latency, so it only runs
-    on the small candidate set already shortlisted by ChromaDB.
+    on the small candidate set already shortlisted by the vector store.
     """
     if not matches:
         return matches

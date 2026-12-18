@@ -24,8 +24,8 @@ __pycache__/
 # Fichiers systeme
 .DS_Store
 
-# Base vectorielle locale ChromaDB
-chroma_db/
+# Base vectorielle locale Qdrant (mode embarque, sans compte cloud)
+qdrant_db/
 
 # Documents personnels
 documents/*

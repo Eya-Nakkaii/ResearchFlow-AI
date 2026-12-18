@@ -7,7 +7,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - chroma_data:/app/chroma_db
+      # Used only when QDRANT_URL is unset in .env (local embedded Qdrant
+      # fallback). With a Qdrant Cloud cluster configured, this volume just
+      # stays empty and unused.
+      - qdrant_data:/app/qdrant_db
       - documents_data:/app/documents
 
   ui:
@@ -23,5 +26,5 @@ services:
       - api
 
 volumes:
-  chroma_data:
+  qdrant_data:
   documents_data:

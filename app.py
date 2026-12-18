@@ -14,7 +14,7 @@ ALL_DOCUMENTS = "Tous les documents"
 # One id per browser session, generated once and kept in st.session_state.
 # Sent as a header on every API call so the backend can scope documents and
 # retrieval to this session only — otherwise every visitor would share the
-# same ChromaDB collection and could see each other's uploaded documents.
+# same Qdrant collection and could see each other's uploaded documents.
 if "session_id" not in st.session_state:
     st.session_state["session_id"] = str(uuid.uuid4())
 SESSION_HEADERS = {"X-Session-Id": st.session_state["session_id"]}
@@ -111,7 +111,7 @@ st.markdown(
 
 st.title("RESEARCHFLOW AI")
 st.caption(
-    "MULTI-AGENT RAG · LANGGRAPH · FASTAPI · GROQ · CHROMADB · CROSS-ENCODER RERANK · TAVILY"
+    "MULTI-AGENT RAG · LANGGRAPH · FASTAPI · GROQ · QDRANT · CROSS-ENCODER RERANK · TAVILY"
 )
 
 
