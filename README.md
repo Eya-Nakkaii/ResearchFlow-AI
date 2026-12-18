@@ -128,13 +128,14 @@ This starts the API on `:8000` and the UI on `:8501`, with `qdrant_db/` (embedde
 
 ## Deployment (Render + Qdrant Cloud)
 
-`render.yaml` defines both services as a Render Blueprint, built from the same Dockerfiles used locally. Render's free web services have an **ephemeral filesystem** — anything written to disk is wiped on every restart/redeploy, and the service spins down after 15 minutes of inactivity. A paid Render Disk would fix that for ~$7.25/month; instead, this project points Qdrant at **Qdrant Cloud's free tier** (free forever, 4 GB), which keeps indexed documents persistent at no cost, while Render itself stays entirely free.
+`render.yaml` defines three services as a Render Blueprint: `researchflow-api` (FastAPI), `researchflow-ui` (Streamlit, kept as a fallback), and `researchflow-frontend` (the React notebook UI — **this is the link to share as the demo**). Render's free web services have an **ephemeral filesystem** — anything written to disk is wiped on every restart/redeploy, and the service spins down after 15 minutes of inactivity. A paid Render Disk would fix that for ~$7.25/month; instead, this project points Qdrant at **Qdrant Cloud's free tier** (free forever, 4 GB), which keeps indexed documents persistent at no cost, while Render itself stays entirely free.
 
 1. Create a free cluster at [cloud.qdrant.io](https://cloud.qdrant.io) and copy its URL and API key.
 2. Push this repo to GitHub (already done if you're reading this there).
-3. On [Render](https://render.com), **New > Blueprint**, pick this repo. Render reads `render.yaml` and proposes `researchflow-api` and `researchflow-ui`.
-4. Before the first deploy, set the secret env vars Render will prompt for on `researchflow-api`: `GROQ_API_KEY`, `TAVILY_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY` (and `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` only if you use Langfuse — leave blank otherwise).
-5. Deploy. Once `researchflow-api` is live, copy its public URL (`https://researchflow-api-xxxx.onrender.com`) and set it as `API_BASE_URL` on `researchflow-ui` (Render dashboard > that service > Environment), then redeploy the UI.
+3. On [Render](https://render.com), **New > Blueprint**, pick this repo. Render reads `render.yaml` and proposes all three services.
+4. Before the first deploy, set the secret env vars Render will prompt for on `researchflow-api`: `GROQ_API_KEY`, `TAVILY_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY` (and `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` only if you use Langfuse — leave blank otherwise). `API_BASE_URL` (on `researchflow-ui`) and `VITE_API_BASE_URL` (on `researchflow-frontend`) can be left blank for this first deploy.
+5. Deploy. Once `researchflow-api` is live, copy its public URL (`https://researchflow-api-xxxx.onrender.com`) and set it as both `API_BASE_URL` (on `researchflow-ui`) and `VITE_API_BASE_URL` (on `researchflow-frontend`) — Render dashboard > that service > Environment — then redeploy both.
+6. Optional but recommended once `researchflow-frontend` has its own URL: narrow `ALLOWED_ORIGINS` on `researchflow-api` from `*` to that exact URL, to stop any other site from calling your API.
 
 Documents still only persist in Qdrant Cloud — the raw uploaded files under `documents/` on Render's disk remain ephemeral, which is fine since indexing only needs to read them once.
 

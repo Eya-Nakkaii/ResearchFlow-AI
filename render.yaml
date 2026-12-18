@@ -22,6 +22,8 @@ services:
         sync: false
       - key: LANGFUSE_HOST
         value: https://cloud.langfuse.com
+      - key: ALLOWED_ORIGINS
+        value: "*"
 
   - type: web
     name: researchflow-ui
@@ -31,3 +33,20 @@ services:
     envVars:
       - key: API_BASE_URL
         sync: false
+
+  # The React notebook UI - this is the one to share as the demo link.
+  # researchflow-ui (Streamlit) stays deployed too as a fallback, per the
+  # design kit's instructions not to remove it during the migration.
+  - type: web
+    runtime: static
+    name: researchflow-frontend
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

@@ -1,9 +1,11 @@
 
+import os
 import re
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from graph_hybrid import graph
@@ -34,6 +36,22 @@ app = FastAPI(
     description="Multi-agent RAG backend: document indexing, hybrid retrieval, "
     "research planning, writing and automated evaluation.",
     version="1.0.0",
+)
+
+# The React frontend runs on a different origin in production (e.g. a
+# static host) than this API (e.g. Render); the browser needs CORS headers
+# to call it directly. No cookies/credentials are used (sessions are
+# identified by the X-Session-Id header, not a cookie), so allowing origins
+# without allow_credentials is safe. Default "*" suits a public demo API
+# with no secrets of its own; set ALLOWED_ORIGINS to restrict it.
+ALLOWED_ORIGINS = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "*").split(",") if origin.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Session-Id"],
 )
 
 
