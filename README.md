@@ -124,6 +124,17 @@ docker compose up --build
 
 This starts the API on `:8000` and the UI on `:8501`, with `chroma_db/` and `documents/` persisted in named volumes.
 
+## Deployment (Render)
+
+`render.yaml` defines both services as a Render Blueprint, built from the same Dockerfiles used locally.
+
+1. Push this repo to GitHub (already done if you're reading this there).
+2. On [Render](https://render.com), **New > Blueprint**, pick this repo. Render reads `render.yaml` and proposes `researchflow-api` and `researchflow-ui`.
+3. Before the first deploy, set the secret env vars Render will prompt for on `researchflow-api`: `GROQ_API_KEY`, `TAVILY_API_KEY` (and `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` only if you use Langfuse — leave blank otherwise).
+4. Deploy. Once `researchflow-api` is live, copy its public URL (`https://researchflow-api-xxxx.onrender.com`) and set it as `API_BASE_URL` on `researchflow-ui` (Render dashboard > that service > Environment), then redeploy the UI.
+
+**Free-tier limitation:** Render's free web services have an ephemeral filesystem — `chroma_db/` and `documents/` are wiped on every restart/redeploy, and the service spins down after 15 minutes of inactivity (losing state on the next wake-up). Indexed documents will not survive that. For a persistent demo, attach a paid Render Disk to `researchflow-api` and mount it at `/app/chroma_db` and `/app/documents`, or point `vector_store.DB_PATH`/`rag_prepare.DOCUMENTS_DIR` at a managed external store.
+
 ## Example workflow
 
 1. Upload and index a PDF report.
