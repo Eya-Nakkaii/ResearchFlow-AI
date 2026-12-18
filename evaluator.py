@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 from groq import Groq, BadRequestError
 from pydantic import BaseModel, Field, ConfigDict
 
+from retry_utils import groq_retry
+
 
 # ==========================================
 # 1. CONFIGURATION
@@ -18,6 +20,15 @@ MODEL = os.getenv(
 )
 
 MAX_EVALUATION_ATTEMPTS = 2
+
+
+@groq_retry()
+def _create_completion(client: Groq, **kwargs):
+    # Complements, not replaces, the attempt loop in evaluate_answer():
+    # this retries transient connection/rate-limit errors, while the loop
+    # below retries specifically on a malformed JSON response (a
+    # BadRequestError that is not transient and must not go through here).
+    return client.chat.completions.create(**kwargs)
 
 
 # ==========================================
@@ -206,7 +217,8 @@ def evaluate_answer(
 
         try:
 
-            response = client.chat.completions.create(
+            response = _create_completion(
+                client,
                 model=MODEL,
                 messages=[
                     {

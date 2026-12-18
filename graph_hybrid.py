@@ -14,6 +14,7 @@ from web_search import search_web
 from evaluator import evaluate_answer
 from quality_checks import check_numeric_consistency
 from reranker import rerank
+from retry_utils import groq_retry
 from tracing import traced
 
 load_dotenv()
@@ -23,6 +24,11 @@ MAX_REVISIONS = 2
 MAX_SUBQUESTIONS = 2
 RERANK_CANDIDATE_POOL = 10
 FINAL_DOCUMENT_MATCHES = 5
+
+
+@groq_retry()
+def _create_completion(client: Groq, **kwargs):
+    return client.chat.completions.create(**kwargs)
 
 
 # 1. STATE PARTAGE
@@ -295,7 +301,8 @@ def writer_node(state: HybridState) -> dict:
     if not api_key:
         raise ValueError("GROQ_API_KEY manquante dans .env")
     client = Groq(api_key=api_key)
-    response = client.chat.completions.create(
+    response = _create_completion(
+        client,
         model=MODEL,
         messages=[
             {

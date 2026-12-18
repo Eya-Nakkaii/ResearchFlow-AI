@@ -2,15 +2,22 @@
 import os
 from dotenv import load_dotenv
 from groq import Groq
+from retry_utils import groq_retry
 from schemas import ResearchPlan
 
 load_dotenv()
 
 
+@groq_retry()
+def _create_completion(client: Groq, **kwargs):
+    return client.chat.completions.create(**kwargs)
+
+
 def create_research_plan(question: str) -> ResearchPlan:
     client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
-    response = client.chat.completions.create(
+    response = _create_completion(
+        client,
         model=os.getenv("GROQ_MODEL"),
         messages=[
             {

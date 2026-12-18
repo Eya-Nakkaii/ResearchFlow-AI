@@ -4,7 +4,14 @@ import os
 from dotenv import load_dotenv
 from tavily import TavilyClient
 
+from retry_utils import tavily_retry
+
 load_dotenv()
+
+
+@tavily_retry()
+def _search(client: TavilyClient, **kwargs):
+    return client.search(**kwargs)
 
 
 def search_web(query: str) -> list[dict[str, str]]:
@@ -25,7 +32,8 @@ def search_web(query: str) -> list[dict[str, str]]:
 
     client = TavilyClient(api_key=api_key)
 
-    response = client.search(
+    response = _search(
+        client,
         query=query,
         search_depth="basic",
         max_results=2,
