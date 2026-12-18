@@ -13,12 +13,16 @@ from vector_store import search_documents
 from web_search import search_web
 from evaluator import evaluate_answer
 from quality_checks import check_numeric_consistency
+from reranker import rerank
+from tracing import traced
 
 load_dotenv()
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 MAX_DOCUMENT_DISTANCE = 0.55
 MAX_REVISIONS = 2
 MAX_SUBQUESTIONS = 2
+RERANK_CANDIDATE_POOL = 10
+FINAL_DOCUMENT_MATCHES = 5
 
 
 # 1. STATE PARTAGE
@@ -62,8 +66,7 @@ def asks_about_document(question: str) -> bool:
     return contains_any(question, [
         "mon rapport", "ce rapport", "le rapport", "mon pdf", "ce pdf",
         "le pdf", "mon document", "ce document", "selon le document",
-        "ce fichier", "mon fichier", "dans le fichier", "atlas-30",
-        "industrial_anomaly_report", "m05", "m18", "m24", "m29",
+        "ce fichier", "mon fichier", "dans le fichier",
     ])
 
 
@@ -85,6 +88,7 @@ def needs_planning(question: str) -> bool:
 
 # 3. ROUTER
 
+@traced("router")
 def router_node(state: HybridState) -> dict:
     question = state["question"]
     requested = state["requested_mode"].lower()
@@ -120,6 +124,7 @@ def router_node(state: HybridState) -> dict:
 
 # 4. PLANNER : NOUVEAU NODE LANGGRAPH
 
+@traced("planner")
 def planner_node(state: HybridState) -> dict:
     if state["mode"] == "blocked" or not needs_planning(state["question"]):
         print("Planner : ignore (question simple ou bloquee).")
@@ -162,21 +167,22 @@ def initial_route(state: HybridState) -> str:
 
 # 5. RETRIEVER : QUESTION + SOUS-QUESTIONS
 
+@traced("document_retrieval")
 def document_node(state: HybridState) -> dict:
     print("\nRetriever : recherche ChromaDB...")
     source = state.get("selected_source")
-    primary = search_documents(state["question"], top_k=5, selected_source=source)
+    primary = search_documents(state["question"], top_k=8, selected_source=source)
     sub_questions = state.get("plan_sub_questions", [])[:MAX_SUBQUESTIONS]
     extra = []
     for question in sub_questions:
-        extra.extend(search_documents(question, top_k=3, selected_source=source))
+        extra.extend(search_documents(question, top_k=5, selected_source=source))
 
     # Trois passages de la question originale d'abord ; completer par le plan.
     candidates = (
         primary[:3] + sorted(extra, key=lambda m: m["distance"]) + primary[3:]
         if sub_questions else primary
     )
-    matches, seen, page_counts = [], set(), {}
+    pool, seen, page_counts = [], set(), {}
     for match in candidates:
         if match["distance"] > MAX_DOCUMENT_DISTANCE:
             continue
@@ -184,12 +190,17 @@ def document_node(state: HybridState) -> dict:
         page_key = (match["source"], match["page"])
         if key in seen or page_counts.get(page_key, 0) >= 2:
             continue
-        matches.append(match)
+        pool.append(match)
         seen.add(key)
         page_counts[page_key] = page_counts.get(page_key, 0) + 1
-        if len(matches) == 5:
+        if len(pool) == RERANK_CANDIDATE_POOL:
             break
-    print("Passages documentaires :", len(matches))
+
+    # Le candidate pool est trie par distance d'embedding (proxy de pertinence).
+    # Le cross-encoder evalue (question, passage) ensemble et reordonne avant
+    # de ne garder que les meilleurs passages envoyes au Writer.
+    matches = rerank(state["question"], pool, top_k=FINAL_DOCUMENT_MATCHES)
+    print("Passages documentaires :", len(matches), "(rerank sur", len(pool), "candidats)")
     return {"document_matches": matches}
 
 
@@ -205,6 +216,7 @@ def document_route(state: HybridState) -> str:
 
 # 6. RECHERCHE WEB
 
+@traced("web_search")
 def web_node(state: HybridState) -> dict:
     question = state["question"]
     query = question
@@ -249,6 +261,7 @@ def build_sources(state: HybridState):
 
 # 8. WRITER
 
+@traced("writer")
 def writer_node(state: HybridState) -> dict:
     previous = state["draft_answer"]
     revision = state["revision_count"] + (1 if previous else 0)
@@ -322,6 +335,7 @@ def combine_evaluations(
     return llm_valid and not numeric_issues, issues
 
 
+@traced("critic")
 def critic_node(state: HybridState) -> dict:
     print("\nCritic : evaluation combinee...")
     _, _, sources = build_sources(state)

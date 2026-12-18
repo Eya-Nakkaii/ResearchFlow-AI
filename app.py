@@ -1,68 +1,125 @@
 
-from pathlib import Path
+import os
 import re
 
+import requests
 import streamlit as st
 
-from graph_hybrid import graph
-from rag_prepare import DOCUMENTS_DIR
-from vector_store import index_file, get_indexed_sources
-
-
-# ==========================================
-# 1. CONFIGURATION
-# ==========================================
-
-st.set_page_config(
-    page_title="ResearchFlow AI",
-    page_icon="🔬",
-    layout="wide",
-)
+API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+REQUEST_TIMEOUT = 120
 
 MAX_UPLOAD_MB = 20
 ALL_DOCUMENTS = "Tous les documents"
 
-st.title("🔬 ResearchFlow AI")
-st.caption(
-    "Multi-Agent RAG Research System | "
-    "LangGraph · Groq · ChromaDB · Tavily"
+
+# ==========================================
+# 1. CONFIGURATION DE PAGE
+# ==========================================
+
+st.set_page_config(
+    page_title="ResearchFlow AI",
+    page_icon="▪",
+    layout="wide",
 )
 
 
 # ==========================================
-# 2. ETAT INITIAL LANGGRAPH
+# 2. THEME SOMBRE / RECTANGULAIRE / CLASSIQUE
 # ==========================================
 
-def create_initial_state(
-    question: str,
-    mode: str,
-    selected_source: str | None,
-) -> dict:
-    return {
-        "question": question,
-        "requested_mode": mode,
-        "selected_source": selected_source,
-        "mode": "",
-        "routing_note": "",
-        "document_matches": [],
-        "web_sources": [],
-        "draft_answer": "",
-        "final_answer": "",
-        "evaluation_status": "not_run",
-        "evaluation_valid": None,
-        "evaluation_score": None,
-        "evaluation_issues": [],
-        "critic_llm_valid": None,
-        "critic_llm_issues": [],
-        "numeric_checked_claims": 0,
-        "numeric_issues": [],
-        "revision_count": 0,
+st.markdown(
+    """
+    <style>
+    :root {
+        --bg: #0d0f12;
+        --panel: #15181c;
+        --border: #2a2f36;
+        --accent: #8fa6bf;
+        --text: #e6e6e6;
+        --text-muted: #9aa1a9;
     }
 
+    .stApp { background-color: var(--bg); color: var(--text); }
+
+    * { border-radius: 0 !important; }
+
+    h1, h2, h3 {
+        font-family: "Georgia", "Times New Roman", serif;
+        letter-spacing: 0.02em;
+        color: var(--text);
+    }
+
+    [data-testid="stHeader"] { background-color: var(--bg); }
+
+    [data-testid="stSidebar"] {
+        background-color: var(--panel);
+        border-right: 1px solid var(--border);
+    }
+
+    .stButton > button {
+        background-color: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--accent);
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        font-size: 0.8rem;
+    }
+    .stButton > button:hover {
+        background-color: var(--accent);
+        color: var(--bg);
+        border-color: var(--accent);
+    }
+
+    div[data-testid="stTextArea"] textarea,
+    div[data-baseweb="select"] > div,
+    div[data-baseweb="input"] > div {
+        background-color: var(--panel) !important;
+        border: 1px solid var(--border) !important;
+        color: var(--text) !important;
+    }
+
+    [data-testid="stMetric"] {
+        background-color: var(--panel);
+        border: 1px solid var(--border);
+        padding: 0.75rem 1rem;
+    }
+    [data-testid="stMetricLabel"] { color: var(--text-muted); }
+
+    .stAlert { border: 1px solid var(--border); }
+
+    hr { border-color: var(--border); }
+
+    [data-testid="stExpander"] {
+        border: 1px solid var(--border);
+        background-color: var(--panel);
+    }
+
+    code, pre { border: 1px solid var(--border) !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.title("RESEARCHFLOW AI")
+st.caption(
+    "MULTI-AGENT RAG · LANGGRAPH · FASTAPI · GROQ · CHROMADB · CROSS-ENCODER RERANK · TAVILY"
+)
+
 
 # ==========================================
-# 3. CITATIONS
+# 3. CLIENT API
 # ==========================================
+
+def api_get(path: str) -> dict:
+    response = requests.get(f"{API_BASE_URL}{path}", timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.json()
+
+
+def api_post(path: str, **kwargs) -> requests.Response:
+    return requests.post(f"{API_BASE_URL}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+
 
 def check_citations(answer: str, source_count: int) -> list[str]:
     citations = re.findall(r"\[\s*([A-Za-z]\d+)\s*\]", answer)
@@ -75,10 +132,12 @@ def check_citations(answer: str, source_count: int) -> list[str]:
 # ==========================================
 
 try:
-    indexed_sources = get_indexed_sources()
-except Exception as error:
+    indexed_sources = api_get("/sources")["sources"]
+    api_online = True
+except requests.exceptions.RequestException as error:
     indexed_sources = []
-    st.error(f"Impossible de lire ChromaDB : {error}")
+    api_online = False
+    st.error(f"API backend injoignable sur {API_BASE_URL} : {error}")
 
 
 # ==========================================
@@ -86,13 +145,14 @@ except Exception as error:
 # ==========================================
 
 with st.sidebar:
-    st.header("📁 Documents")
-    st.write("Importer un PDF ou TXT dans ChromaDB.")
+    st.header("DOCUMENTS")
+    st.write("Importer un PDF ou TXT.")
 
     uploaded_file = st.file_uploader(
         "Choisir un document",
         type=["pdf", "txt"],
         accept_multiple_files=False,
+        disabled=not api_online,
     )
 
     if uploaded_file is not None:
@@ -101,44 +161,29 @@ with st.sidebar:
 
     if st.button(
         "Indexer le document",
-        disabled=uploaded_file is None,
+        disabled=uploaded_file is None or not api_online,
         use_container_width=True,
     ):
-        file_name = Path(uploaded_file.name).name
-        target = DOCUMENTS_DIR / file_name
-
-        if target.exists():
-            st.warning(
-                "Un fichier de ce nom existe deja dans documents/. "
-                "Renomme ton nouveau fichier pour eviter l'ecrasement."
+        with st.spinner("Extraction et indexation..."):
+            response = api_post(
+                "/documents",
+                files={"file": (uploaded_file.name, uploaded_file.getvalue())},
             )
-        elif uploaded_file.size > MAX_UPLOAD_MB * 1024 * 1024:
-            st.error(f"Taille maximale : {MAX_UPLOAD_MB} Mo.")
-        elif target.suffix.lower() not in [".pdf", ".txt"]:
-            st.error("Seuls PDF et TXT sont acceptes.")
+        if response.status_code == 200:
+            payload = response.json()
+            st.success(f"{payload['source']} indexe : {payload['chunks']} chunks.")
+            st.session_state.pop("result", None)
+            indexed_sources = api_get("/sources")["sources"]
         else:
-            DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
-            try:
-                target.write_bytes(uploaded_file.getvalue())
-                with st.spinner("Extraction et indexation..."):
-                    chunk_count = index_file(target)
-                st.success(f"{file_name} indexe : {chunk_count} chunks.")
-                st.session_state.pop("result", None)
-                # Actualiser la liste immediatement apres l'import.
-                indexed_sources = get_indexed_sources()
-            except Exception as error:
-                if target.exists():
-                    target.unlink()
-                st.error("L'indexation a echoue.")
-                st.caption(str(error))
+            st.error(response.json().get("detail", "L'indexation a echoue."))
 
     st.divider()
     st.subheader("Documents indexes")
 
     if indexed_sources:
         for source in indexed_sources:
-            st.write("📄", source)
-        st.caption(f"{len(indexed_sources)} document(s) dans ChromaDB")
+            st.write("—", source)
+        st.caption(f"{len(indexed_sources)} document(s) indexe(s)")
     else:
         st.info("Aucun document indexe.")
 
@@ -156,7 +201,6 @@ with st.form("research_form"):
         height=110,
     )
 
-    # NOUVEAU : choisir un seul document, ou toute la collection.
     selected_label = st.selectbox(
         "Document a interroger",
         options=[ALL_DOCUMENTS] + indexed_sources,
@@ -176,37 +220,37 @@ with st.form("research_form"):
     submitted = st.form_submit_button(
         "Lancer la recherche",
         type="primary",
+        disabled=not api_online,
     )
 
 
 # ==========================================
-# 7. EXECUTION LANGGRAPH
+# 7. EXECUTION DU WORKFLOW (VIA L'API)
 # ==========================================
 
 if submitted:
     if not question.strip():
         st.warning("Ecris une question avant de lancer.")
     else:
-        selected_source = (
-            None if selected_label == ALL_DOCUMENTS else selected_label
-        )
-
-        initial_state = create_initial_state(
-            question=question.strip(),
-            mode=mode,
-            selected_source=selected_source,
-        )
+        selected_source = None if selected_label == ALL_DOCUMENTS else selected_label
 
         with st.spinner("Recherche, redaction et evaluation..."):
             try:
-                result = graph.invoke(
-                    initial_state,
-                    config={"recursion_limit": 20},
+                response = api_post(
+                    "/ask",
+                    json={
+                        "question": question.strip(),
+                        "mode": mode,
+                        "selected_source": selected_source,
+                    },
                 )
-                st.session_state["result"] = result
-            except Exception as error:
-                st.error("Le workflow a rencontre une erreur.")
-                st.code(str(error))
+                if response.status_code == 200:
+                    st.session_state["result"] = response.json()
+                else:
+                    st.error(response.json().get("detail", "Le workflow a rencontre une erreur."))
+                    st.session_state.pop("result", None)
+            except requests.exceptions.RequestException as error:
+                st.error(f"Appel API echoue : {error}")
                 st.session_state.pop("result", None)
 
 
@@ -292,9 +336,13 @@ if "result" in st.session_state:
     with st.expander("Voir les sources recuperees"):
         index = 1
         for match in result["document_matches"]:
+            score_label = (
+                f" · rerank {match['rerank_score']:.2f}"
+                if "rerank_score" in match else ""
+            )
             st.markdown(
                 f"**[S{index}] PDF/TXT — {match['source']}, "
-                f"page {match['page']}**"
+                f"page {match['page']}{score_label}**"
             )
             st.write(match["content"])
             index += 1
