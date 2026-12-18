@@ -194,17 +194,21 @@ def document_node(state: HybridState) -> dict:
         primary[:3] + sorted(extra, key=lambda m: m["distance"]) + primary[3:]
         if sub_questions else primary
     )
-    pool, seen, page_counts = [], set(), {}
+    pool, seen = [], set()
     for match in candidates:
         if match["distance"] > MAX_DOCUMENT_DISTANCE:
             continue
+        # Dedup exact chunks only (primary and sub-question searches can
+        # both surface the same passage) - no per-page cap here: that used
+        # to silently drop matches once a single-page/TXT document had
+        # more than 2 relevant chunks (confirmed by a real retrieval test).
+        # The cross-encoder rerank below, not an arbitrary page quota,
+        # decides what actually makes the final cut.
         key = (match["source"], match["page"], match["chunk_number"])
-        page_key = (match["source"], match["page"])
-        if key in seen or page_counts.get(page_key, 0) >= 2:
+        if key in seen:
             continue
         pool.append(match)
         seen.add(key)
-        page_counts[page_key] = page_counts.get(page_key, 0) + 1
         if len(pool) == RERANK_CANDIDATE_POOL:
             break
 

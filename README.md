@@ -14,7 +14,7 @@ ResearchFlow AI is a hands-on AI engineering project built with **FastAPI, LangG
 - **Session-scoped documents:** Each browser session gets its own view of the vector store (via an `X-Session-Id` header); uploads and retrieval never leak across visitors sharing the same deployment.
 - **Document selection:** Search across all indexed files or restrict retrieval to a selected document.
 - **Hybrid retrieval:** Combine local semantic search with Tavily web search.
-- **Cross-encoder reranking:** Vector search shortlists candidates by embedding distance; a cross-encoder (`ms-marco-MiniLM-L-6-v2`) rescores the (question, passage) pairs jointly before the best passages reach the Writer.
+- **Cross-encoder reranking:** Vector search shortlists candidates by embedding distance; a cross-encoder (`mmarco-mMiniLMv2-L12-H384-v1`) rescores the (question, passage) pairs jointly before the best passages reach the Writer.
 - **Research Planner:** Decompose complex questions into sub-questions before retrieval; skip planning for simpler queries.
 - **LangGraph orchestration:** Coordinate routing, retrieval, writing, evaluation, and revisions through a shared state.
 - **Writer:** Produce French answers grounded in retrieved passages, with source references such as `[S1]`.
@@ -53,7 +53,7 @@ The UI and the orchestration engine are two separate processes communicating ove
 | API backend | FastAPI + Uvicorn |
 | Agent orchestration | LangGraph |
 | LLM and research planning | Groq API |
-| Reranking | Cross-encoder (`sentence-transformers`, `ms-marco-MiniLM-L-6-v2`) |
+| Reranking | Cross-encoder (`sentence-transformers`, `mmarco-mMiniLMv2-L12-H384-v1`) |
 | Structured output and validation | Pydantic |
 | Embeddings | Sentence Transformers (`paraphrase-multilingual-MiniLM-L12-v2`) |
 | Vector database | Qdrant (embedded locally, or Qdrant Cloud free tier in production) |

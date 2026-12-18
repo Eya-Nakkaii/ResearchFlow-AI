@@ -260,32 +260,26 @@ def search_documents(
         with_payload=True,
     )
 
-    matches = []
-    page_counts = {}
-    for point in response.points:
-        payload = point.payload
-        page_key = (payload["source"], payload["page"])
-
-        if page_counts.get(page_key, 0) >= 2:
-            continue
-
-        matches.append(
-            {
-                "source": payload["source"],
-                "page": payload["page"],
-                "chunk_number": payload["chunk_number"],
-                "content": payload["content"],
-                # Qdrant's COSINE score is a similarity (higher = better);
-                # converted to a distance (lower = better) so the rest of
-                # the app (MAX_DOCUMENT_DISTANCE threshold, reranker input)
-                # keeps the same convention it used with ChromaDB.
-                "distance": 1 - point.score,
-            }
-        )
-        page_counts[page_key] = page_counts.get(page_key, 0) + 1
-
-        if len(matches) >= top_k:
-            break
+    # No per-page cap here: a document search test caught this returning at
+    # most 2 chunks *total* for any TXT file (which is always one logical
+    # "page 0"), silently dropping legitimate matches as soon as chunking
+    # became finer-grained. Page diversity, if wanted, belongs in the
+    # caller that aggregates across multiple queries (graph_hybrid.py),
+    # not in this single-query retrieval function.
+    matches = [
+        {
+            "source": point.payload["source"],
+            "page": point.payload["page"],
+            "chunk_number": point.payload["chunk_number"],
+            "content": point.payload["content"],
+            # Qdrant's COSINE score is a similarity (higher = better);
+            # converted to a distance (lower = better) so the rest of
+            # the app (MAX_DOCUMENT_DISTANCE threshold, reranker input)
+            # keeps the same convention it used with ChromaDB.
+            "distance": 1 - point.score,
+        }
+        for point in response.points[:top_k]
+    ]
 
     return matches
 

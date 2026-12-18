@@ -3,7 +3,13 @@ from functools import lru_cache
 
 from sentence_transformers import CrossEncoder
 
-MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+# Writer answers are in French and documents are mostly French; an
+# English-only MS MARCO cross-encoder (the common default) misjudges French
+# relevance - verified directly: it scored the one sentence that actually
+# answers an urgency question *lowest* of three candidates, while this
+# multilingual model (also MS MARCO-trained, but on multilingual data)
+# scored it highest, as it should be.
+MODEL_NAME = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
 
 @lru_cache(maxsize=1)

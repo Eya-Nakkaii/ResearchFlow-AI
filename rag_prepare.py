@@ -10,8 +10,17 @@ from pypdf import PdfReader
 BASE_DIR = Path(__file__).resolve().parent
 DOCUMENTS_DIR = BASE_DIR / "documents"
 
-CHUNK_SIZE = 800
-CHUNK_OVERLAP = 150
+CHUNK_SIZE = 450
+CHUNK_OVERLAP = 60
+
+# Tried in order: paragraph break, line break, sentence end, word boundary.
+# A chunk this size (roughly one paragraph or a couple of sentences) keeps
+# embeddings focused on a single fact instead of several unrelated ones
+# blurred together - a document search test with several distinct entities
+# (sensors, each with their own stats) showed the old 800-char/raw-index
+# splitter merging two or three of them into one chunk, which made the
+# embedding too generic to tell them apart at retrieval time.
+SEPARATORS = ["\n\n", "\n", ". ", " "]
 
 
 # ==========================================
@@ -116,6 +125,59 @@ def load_documents() -> list[dict]:
 # 4. DÉCOUPER EN CHUNKS
 # ==========================================
 
+def _hard_split(text: str) -> list[str]:
+    # Last resort when a piece of text has no paragraph, line or sentence
+    # break to split on (e.g. one giant run-on line) - same fixed-window
+    # approach as before, kept only as a fallback.
+    pieces = []
+    start = 0
+    while start < len(text):
+        end = start + CHUNK_SIZE
+        pieces.append(text[start:end])
+        if end >= len(text):
+            break
+        start = end - CHUNK_OVERLAP
+    return pieces
+
+
+def _recursive_split(text: str, separators: list[str]) -> list[str]:
+    if len(text) <= CHUNK_SIZE:
+        return [text]
+
+    if not separators:
+        return _hard_split(text)
+
+    separator, *remaining = separators
+    if separator not in text:
+        return _recursive_split(text, remaining)
+
+    parts = text.split(separator)
+    pieces = []
+    current: list[str] = []
+    current_len = 0
+
+    for part in parts:
+        added_len = len(part) + (len(separator) if current else 0)
+
+        if current and current_len + added_len > CHUNK_SIZE:
+            pieces.append(separator.join(current))
+            current, current_len = [], 0
+
+        if len(part) > CHUNK_SIZE:
+            if current:
+                pieces.append(separator.join(current))
+                current, current_len = [], 0
+            pieces.extend(_recursive_split(part, remaining))
+        else:
+            current.append(part)
+            current_len += added_len
+
+    if current:
+        pieces.append(separator.join(current))
+
+    return pieces
+
+
 def split_into_chunks(
     documents: list[dict]
 ) -> list[dict]:
@@ -124,28 +186,23 @@ def split_into_chunks(
 
     for document in documents:
 
-        text = document["text"]
-        start = 0
+        pieces = _recursive_split(document["text"], SEPARATORS)
+
         chunk_number = 0
+        for piece in pieces:
 
-        while start < len(text):
-
-            end = start + CHUNK_SIZE
-            chunk_text = text[start:end]
+            content = piece.strip()
+            if not content:
+                continue
 
             chunks.append({
                 "source": document["source"],
                 "page": document["page"],
                 "chunk_number": chunk_number,
-                "content": chunk_text
+                "content": content
             })
 
             chunk_number += 1
-
-            if end >= len(text):
-                break
-
-            start = end - CHUNK_OVERLAP
 
     return chunks
 
