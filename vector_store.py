@@ -1,4 +1,5 @@
 
+from functools import lru_cache
 from pathlib import Path
 from hashlib import sha256
 import sys
@@ -24,10 +25,16 @@ BATCH_SIZE = 100
 # 2. CHROMADB
 # ==========================================
 
+@lru_cache(maxsize=1)
 def get_client():
+    # Cached: chromadb's SQLite backend does not handle well having
+    # multiple independent PersistentClient instances opened against the
+    # same path under concurrent requests. One shared client per process
+    # avoids that contention.
     return chromadb.PersistentClient(path=str(DB_PATH))
 
 
+@lru_cache(maxsize=1)
 def get_collection():
     client = get_client()
     return client.get_or_create_collection(
@@ -138,6 +145,7 @@ def index_documents():
         metadata={"hnsw:space": "cosine"},
         embedding_function=None,
     )
+    get_collection.cache_clear()  # the cached collection object is now stale
     add_chunks(collection, ids, texts, metadatas, vectors)
     print("\n=== INDEXATION TERMINEE ===")
     print("Chunks stockes :", collection.count())

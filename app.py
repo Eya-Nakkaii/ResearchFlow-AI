@@ -8,7 +8,6 @@ import streamlit as st
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
 REQUEST_TIMEOUT = 120
 
-MAX_UPLOAD_MB = 20
 ALL_DOCUMENTS = "Tous les documents"
 
 

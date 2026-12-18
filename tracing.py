@@ -2,7 +2,7 @@
 import os
 
 try:
-    from langfuse.decorators import observe as _observe
+    from langfuse import observe as _observe
     LANGFUSE_AVAILABLE = True
 except ImportError:
     LANGFUSE_AVAILABLE = False

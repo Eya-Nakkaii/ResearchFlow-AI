@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from graph_hybrid import graph
@@ -74,7 +75,10 @@ async def upload_document(file: UploadFile = File(...)) -> IndexResponse:
     target.write_bytes(content)
 
     try:
-        chunk_count = index_file(target)
+        # index_file is CPU-bound (embedding inference); running it inline
+        # on this async def would block the event loop for every concurrent
+        # request. run_in_threadpool offloads it like a sync def route would.
+        chunk_count = await run_in_threadpool(index_file, target)
     except Exception as error:
         target.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail=f"Indexation echouee : {error}") from error

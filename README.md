@@ -159,6 +159,8 @@ This is a **portfolio/research prototype**, not a production-grade fact-verifica
 - Web search and model calls depend on third-party APIs, their quotas, and network access.
 - ChromaDB and uploaded documents are stored locally; persistence and data isolation must be designed explicitly for cloud hosting.
 - Public deployment will require abuse prevention, limits on uploads/API usage, and review of secret management and dependency compatibility.
+- The dark theme is CSS injected on top of Streamlit's internal DOM (`data-testid` attributes), which is not a stable public API — a Streamlit upgrade can silently break the styling. This is a styled prototype, not a standalone frontend.
+- The FastAPI backend has no authentication or rate limiting; it is safe for local/single-user use but must not be exposed publicly as-is.
 
 **Planned:** a deployment-ready public demo (Streamlit Cloud or Render/Railway via the provided Docker images), hardened citation validation, and further evaluation of research quality (e.g. RAGAS metrics).
 

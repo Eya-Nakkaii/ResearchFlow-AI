@@ -16,8 +16,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test dependencies
-        run: pip install pytest
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements-dev.txt', 'requirements.txt') }}
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest test_quality.py test_guard_extended.py -v
+        run: pytest -v
