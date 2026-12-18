@@ -19,6 +19,7 @@ DB_PATH = BASE_DIR / "chroma_db"
 COLLECTION_NAME = "researchflow_documents"
 TOP_K = 5
 BATCH_SIZE = 100
+CLI_SESSION_ID = "cli-local"
 
 
 # ==========================================
@@ -44,17 +45,32 @@ def get_collection():
     )
 
 
+def scoped_filter(session_id: str, source: str | None = None) -> dict:
+    """ChromaDB `where` filter restricted to one session, and optionally
+    to one document within that session.
+
+    Every indexed chunk carries a session_id. Without this filter on every
+    query/listing/delete, one browser session could retrieve or overwrite
+    documents uploaded by a completely different user sharing the same
+    ChromaDB collection.
+    """
+    if source is None:
+        return {"session_id": session_id}
+    return {"$and": [{"session_id": session_id}, {"source": source}]}
+
+
 # ==========================================
 # 3. PREPARATION DES CHUNKS
 # ==========================================
 
-def prepare_chunks(chunks: list[dict]):
+def prepare_chunks(chunks: list[dict], session_id: str):
     texts = [chunk["content"] for chunk in chunks]
     metadatas = [
         {
             "source": chunk["source"],
             "page": chunk["page"],
             "chunk_number": chunk["chunk_number"],
+            "session_id": session_id,
         }
         for chunk in chunks
     ]
@@ -84,7 +100,7 @@ def add_chunks(collection, ids, texts, metadatas, vectors):
 # 4. AJOUTER UN DOCUMENT SANS TOUT EFFACER
 # ==========================================
 
-def index_file(file_path: Path) -> int:
+def index_file(file_path: Path, session_id: str = CLI_SESSION_ID) -> int:
     file_path = Path(file_path)
     documents = load_document(file_path)
     chunks = split_into_chunks(documents)
@@ -95,15 +111,17 @@ def index_file(file_path: Path) -> int:
         )
 
     print(f"\nIndexation de {file_path.name} : {len(chunks)} chunks")
-    texts, metadatas, vectors = prepare_chunks(chunks)
+    texts, metadatas, vectors = prepare_chunks(chunks, session_id)
     collection = get_collection()
 
-    file_hash = sha256(file_path.name.encode("utf-8")).hexdigest()[:16]
+    # session_id is part of the hash so two different sessions uploading a
+    # file with the same name never collide on the same chunk ids.
+    file_hash = sha256(f"{session_id}:{file_path.name}".encode("utf-8")).hexdigest()[:16]
     ids = [f"file_{file_hash}_{i:06d}" for i in range(len(chunks))]
 
-    # Ne remplacer que les chunks du document portant le meme nom.
+    # Ne remplacer que les chunks du meme document, dans la meme session.
     existing = collection.get(
-        where={"source": file_path.name},
+        where=scoped_filter(session_id, source=file_path.name),
         include=["metadatas"],
     )
     if existing["ids"]:
@@ -131,7 +149,7 @@ def index_documents():
         return
 
     print(f"Chunks a indexer : {len(chunks)}")
-    texts, metadatas, vectors = prepare_chunks(chunks)
+    texts, metadatas, vectors = prepare_chunks(chunks, CLI_SESSION_ID)
     ids = [f"chunk_{i:05d}" for i in range(len(chunks))]
     client = get_client()
 
@@ -155,12 +173,12 @@ def index_documents():
 # 6. LISTER LES DOCUMENTS INDEXES
 # ==========================================
 
-def get_indexed_sources() -> list[str]:
+def get_indexed_sources(session_id: str = CLI_SESSION_ID) -> list[str]:
     collection = get_collection()
     if collection.count() == 0:
         return []
 
-    results = collection.get(include=["metadatas"])
+    results = collection.get(where=scoped_filter(session_id), include=["metadatas"])
     sources = {
         metadata["source"]
         for metadata in results["metadatas"]
@@ -177,10 +195,12 @@ def search_documents(
     question: str,
     top_k: int = TOP_K,
     selected_source: str | None = None,
+    session_id: str = CLI_SESSION_ID,
 ) -> list[dict]:
-    """Recherche semantique sur tous les documents ou un document choisi.
+    """Recherche semantique restreinte a une session, et optionnellement
+    a un document choisi dans cette session.
 
-    selected_source=None : l'ancienne recherche multi-documents.
+    selected_source=None : tous les documents de la session.
     selected_source="rapport.pdf" : uniquement les chunks de ce PDF.
     """
     if top_k < 1:
@@ -191,20 +211,15 @@ def search_documents(
         print("ChromaDB est vide.")
         return []
 
-    where_filter = None
-    available_count = collection.count()
-
-    if selected_source is not None:
-        # Verifier l'existence du document avant de calculer l'embedding.
-        selected = collection.get(
-            where={"source": selected_source},
-            include=["metadatas"],
-        )
-        available_count = len(selected["ids"])
-        if available_count == 0:
+    where_filter = scoped_filter(session_id, source=selected_source)
+    scoped = collection.get(where=where_filter, include=[])
+    available_count = len(scoped["ids"])
+    if available_count == 0:
+        if selected_source:
             print(f"Aucun passage indexe pour : {selected_source}")
-            return []
-        where_filter = {"source": selected_source}
+        else:
+            print("Aucun document indexe pour cette session.")
+        return []
 
     model = load_embedding_model()
     question_vector = model.encode(
@@ -218,15 +233,12 @@ def search_documents(
         available_count,
     )
 
-    query_kwargs = {
-        "query_embeddings": [question_vector.tolist()],
-        "n_results": candidate_count,
-        "include": ["documents", "metadatas", "distances"],
-    }
-    if where_filter is not None:
-        query_kwargs["where"] = where_filter
-
-    results = collection.query(**query_kwargs)
+    results = collection.query(
+        query_embeddings=[question_vector.tolist()],
+        n_results=candidate_count,
+        where=where_filter,
+        include=["documents", "metadatas", "distances"],
+    )
 
     matches = []
     page_counts = {}

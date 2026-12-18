@@ -1,6 +1,7 @@
 
 import os
 import re
+import uuid
 
 import requests
 import streamlit as st
@@ -9,6 +10,14 @@ API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
 REQUEST_TIMEOUT = 120
 
 ALL_DOCUMENTS = "Tous les documents"
+
+# One id per browser session, generated once and kept in st.session_state.
+# Sent as a header on every API call so the backend can scope documents and
+# retrieval to this session only — otherwise every visitor would share the
+# same ChromaDB collection and could see each other's uploaded documents.
+if "session_id" not in st.session_state:
+    st.session_state["session_id"] = str(uuid.uuid4())
+SESSION_HEADERS = {"X-Session-Id": st.session_state["session_id"]}
 
 
 # ==========================================
@@ -111,13 +120,18 @@ st.caption(
 # ==========================================
 
 def api_get(path: str) -> dict:
-    response = requests.get(f"{API_BASE_URL}{path}", timeout=REQUEST_TIMEOUT)
+    response = requests.get(
+        f"{API_BASE_URL}{path}", headers=SESSION_HEADERS, timeout=REQUEST_TIMEOUT
+    )
     response.raise_for_status()
     return response.json()
 
 
 def api_post(path: str, **kwargs) -> requests.Response:
-    return requests.post(f"{API_BASE_URL}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+    headers = {**SESSION_HEADERS, **kwargs.pop("headers", {})}
+    return requests.post(
+        f"{API_BASE_URL}{path}", headers=headers, timeout=REQUEST_TIMEOUT, **kwargs
+    )
 
 
 def check_citations(answer: str, source_count: int) -> list[str]:

@@ -11,6 +11,7 @@ ResearchFlow AI is a hands-on AI engineering project built with **FastAPI, LangG
 
 - **Document ingestion:** Extract text from PDF/TXT files, split it into chunks, generate embeddings, and index them in ChromaDB.
 - **Incremental indexing:** Add a document without rebuilding the entire vector database.
+- **Session-scoped documents:** Each browser session gets its own view of the vector store (via an `X-Session-Id` header); uploads and retrieval never leak across visitors sharing the same deployment.
 - **Document selection:** Search across all indexed files or restrict retrieval to a selected document.
 - **Hybrid retrieval:** Combine local semantic search with Tavily web search.
 - **Cross-encoder reranking:** Vector search shortlists candidates by embedding distance; a cross-encoder (`ms-marco-MiniLM-L-6-v2`) rescores the (question, passage) pairs jointly before the best passages reach the Writer.
@@ -157,7 +158,7 @@ This is a **portfolio/research prototype**, not a production-grade fact-verifica
 - LLM evaluation scores do **not** guarantee factual correctness.
 - The Numeric Guard only checks supported numeric patterns; `0` checked claims means it did not verify numeric statements in that response.
 - Web search and model calls depend on third-party APIs, their quotas, and network access.
-- ChromaDB and uploaded documents are stored locally; persistence and data isolation must be designed explicitly for cloud hosting.
+- ChromaDB and uploaded documents are stored locally, scoped per browser session (`X-Session-Id` header, generated client-side) so different visitors never see each other's uploads. Persistence across deployments/restarts still needs an explicit volume strategy for cloud hosting.
 - Public deployment will require abuse prevention, limits on uploads/API usage, and review of secret management and dependency compatibility.
 - The dark theme is CSS injected on top of Streamlit's internal DOM (`data-testid` attributes), which is not a stable public API — a Streamlit upgrade can silently break the styling. This is a styled prototype, not a standalone frontend.
 - The FastAPI backend has no authentication or rate limiting; it is safe for local/single-user use but must not be exposed publicly as-is.

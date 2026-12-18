@@ -30,6 +30,7 @@ class HybridState(TypedDict):
     question: str
     requested_mode: str
     selected_source: str | None
+    session_id: str
     mode: str
     routing_note: str
     planner_status: str
@@ -171,11 +172,16 @@ def initial_route(state: HybridState) -> str:
 def document_node(state: HybridState) -> dict:
     print("\nRetriever : recherche ChromaDB...")
     source = state.get("selected_source")
-    primary = search_documents(state["question"], top_k=8, selected_source=source)
+    session_id = state["session_id"]
+    primary = search_documents(
+        state["question"], top_k=8, selected_source=source, session_id=session_id
+    )
     sub_questions = state.get("plan_sub_questions", [])[:MAX_SUBQUESTIONS]
     extra = []
     for question in sub_questions:
-        extra.extend(search_documents(question, top_k=5, selected_source=source))
+        extra.extend(
+            search_documents(question, top_k=5, selected_source=source, session_id=session_id)
+        )
 
     # Trois passages de la question originale d'abord ; completer par le plan.
     candidates = (
@@ -434,6 +440,7 @@ if __name__ == "__main__":
         "question": question,
         "requested_mode": mode,
         "selected_source": source,
+        "session_id": "cli-local",
         "mode": "",
         "routing_note": "",
         "planner_status": "not_run",
