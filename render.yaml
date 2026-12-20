@@ -24,6 +24,10 @@ services:
         value: https://cloud.langfuse.com
       - key: ALLOWED_ORIGINS
         value: "*"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "10"
+      - key: MAX_DAILY_ASK_CALLS
+        value: "200"
 
   - type: web
     name: researchflow-ui

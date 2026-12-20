@@ -7,7 +7,15 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, FieldCondition, Filter, MatchValue, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchValue,
+    PayloadSchemaType,
+    PointStruct,
+    VectorParams,
+)
 
 from rag_prepare import load_documents, load_document, split_into_chunks
 from embeddings import load_embedding_model
@@ -54,6 +62,17 @@ def get_collection() -> str:
             collection_name=COLLECTION_NAME,
             vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
         )
+    # Qdrant Cloud (unlike the embedded local fallback) refuses to filter on
+    # a payload field that has no index ("Index required but not found"), so
+    # every field scoped_filter() can match on needs one created up front.
+    existing_fields = client.get_collection(COLLECTION_NAME).payload_schema
+    for field in ("session_id", "source"):
+        if field not in existing_fields:
+            client.create_payload_index(
+                collection_name=COLLECTION_NAME,
+                field_name=field,
+                field_schema=PayloadSchemaType.KEYWORD,
+            )
     return COLLECTION_NAME
 
 
