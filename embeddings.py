@@ -1,4 +1,6 @@
 
+from functools import lru_cache
+
 from sentence_transformers import SentenceTransformer
 import numpy as np
 
@@ -37,6 +39,7 @@ def prepare_chunks():
 # 3. CHARGER LE MODÈLE D'EMBEDDINGS
 # ==========================================
 
+@lru_cache(maxsize=1)
 def load_embedding_model():
 
     print("\nChargement du modèle d'embeddings...")
